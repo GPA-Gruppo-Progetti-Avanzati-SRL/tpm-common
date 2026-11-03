@@ -4,9 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
-	"github.com/rs/zerolog/log"
 	"io/fs"
+	"strings"
 	"time"
+
+	"github.com/rs/zerolog/log"
 )
 
 type ZipStream interface {
@@ -51,6 +53,18 @@ func (zs *zipStreamImpl) Close() error {
 	return err
 }
 
+func (zs *zipStreamImpl) entryModePerm(fn string) fs.FileMode {
+	// Stamp a regular-file mode on each entry. Executable scripts (.sh) get
+	// 0755; everything else 0644. Previously every entry was stamped
+	// fs.ModePerm (0777), which made extracted files look executable.
+	modePerm := fs.FileMode(0644)
+	if strings.HasSuffix(strings.ToLower(fn), ".sh") {
+		modePerm = 0755
+	}
+
+	return modePerm
+}
+
 func (zs *zipStreamImpl) addToStream(fn string, fbody []byte) error {
 
 	size := len(fbody)
@@ -59,7 +73,8 @@ func (zs *zipStreamImpl) addToStream(fn string, fbody []byte) error {
 		UncompressedSize64: uint64(size),
 	}
 	fh.Modified = time.Now()
-	fh.SetMode(fs.ModePerm)
+
+	fh.SetMode(zs.entryModePerm(fn))
 	fh.Method = zip.Deflate
 
 	f, err := zs.writer.CreateHeader(fh)
