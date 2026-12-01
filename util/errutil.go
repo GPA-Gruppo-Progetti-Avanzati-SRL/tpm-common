@@ -32,7 +32,7 @@ type TpmError interface {
 	Error() string
 	Category() string
 	Ts() string
-	Policy(ps []OnCategoryErrorPolicy, defPolicy string) (string, error)
+	ErrorPolicy(ps []OnCategoryErrorPolicy, defPolicy string) (string, error)
 }
 
 type TpmErrorImpl struct {
@@ -64,7 +64,7 @@ func (e *TpmErrorImpl) Ts() string       { return e.ts }
 // local interface { Code() string }.
 func (e *TpmErrorImpl) Code() string { return e.errCode }
 
-func (e *TpmErrorImpl) Policy(ps []OnCategoryErrorPolicy, defPolicy string) (string, error) {
+func (e *TpmErrorImpl) ErrorPolicy(ps []OnCategoryErrorPolicy, defPolicy string) (string, error) {
 	return ErrorPolicyByCategory(e.category, ps, defPolicy)
 }
 
