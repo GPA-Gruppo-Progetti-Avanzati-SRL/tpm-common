@@ -27,45 +27,47 @@ type OnCategoryErrorPolicy struct {
 }
 
 type TpmError interface {
-	StatusCode() int
-	ErrCode() string
+	GetStatusCode() int
+	GetErrCode() string
 	Error() string
-	Category() string
-	Ts() string
+	GetCategory() string
+	GetTs() string
 	ErrorPolicy(ps []OnCategoryErrorPolicy, defPolicy string) (string, error)
 }
 
 type TpmErrorImpl struct {
-	err        error  // the wrapped, underlying error
-	statusCode int    // transport-level status (e.g. HTTP) associated with the error
-	errCode    string // application-defined error code
-	category   string // one of ErrorCategoryFatal / ErrorCategorySystem / ErrorCategoryError
-	ts         string // RFC3339 timestamp of when the error was created
+	err error // the wrapped, underlying error (not serialized; use Unwrap)
+
+	Message    string `json:"message,omitempty"`    // text of the wrapped error, captured for JSON output
+	StatusCode int    `json:"statusCode,omitempty"` // transport-level status (e.g. HTTP) associated with the error
+	ErrCode    string `json:"errCode,omitempty"`    // application-defined error code
+	Category   string `json:"category,omitempty"`   // one of ErrorCategoryFatal / ErrorCategorySystem / ErrorCategoryError
+	Ts         string `json:"ts,omitempty"`         // RFC3339 timestamp of when the error was created
 }
 
 // compile-time assertion that the implementation satisfies the interface.
 var _ TpmError = &TpmErrorImpl{}
 
 func (e *TpmErrorImpl) Error() string {
-	msg := ""
+	msg := e.Message
 	if e.err != nil {
 		msg = e.err.Error()
 	}
-	return fmt.Sprintf("[%s:%s] %s", e.category, e.errCode, msg)
+	return fmt.Sprintf("[%s:%s] %s", e.Category, e.ErrCode, msg)
 }
 
-func (e *TpmErrorImpl) StatusCode() int  { return e.statusCode }
-func (e *TpmErrorImpl) ErrCode() string  { return e.errCode }
-func (e *TpmErrorImpl) Category() string { return e.category }
-func (e *TpmErrorImpl) Ts() string       { return e.ts }
+func (e *TpmErrorImpl) GetStatusCode() int  { return e.StatusCode }
+func (e *TpmErrorImpl) GetErrCode() string  { return e.ErrCode }
+func (e *TpmErrorImpl) GetCategory() string { return e.Category }
+func (e *TpmErrorImpl) GetTs() string       { return e.Ts }
 
-// Code is a backward-compatibility alias for ErrCode, kept for former
-// ErrorWithCode call sites. Reachable via errors.As(err, &*tpmErrorImpl) or a
+// Code is a backward-compatibility alias for GetErrCode, kept for former
+// ErrorWithCode call sites. Reachable via errors.As(err, &*TpmErrorImpl) or a
 // local interface { Code() string }.
-func (e *TpmErrorImpl) Code() string { return e.errCode }
+func (e *TpmErrorImpl) Code() string { return e.ErrCode }
 
 func (e *TpmErrorImpl) ErrorPolicy(ps []OnCategoryErrorPolicy, defPolicy string) (string, error) {
-	return ErrorPolicyByCategory(e.category, ps, defPolicy)
+	return ErrorPolicyByCategory(e.Category, ps, defPolicy)
 }
 
 func ErrorPolicyByCategory(category string, ps []OnCategoryErrorPolicy, defPolicy string) (string, error) {
@@ -92,27 +94,33 @@ func (e *TpmErrorImpl) Unwrap() error { return e.err }
 type TpmErrorOption func(*TpmErrorImpl)
 
 func WithStatusCode(sc int) TpmErrorOption {
-	return func(e *TpmErrorImpl) { e.statusCode = sc }
+	return func(e *TpmErrorImpl) { e.StatusCode = sc }
 }
 
 func WithErrCode(code string) TpmErrorOption {
-	return func(e *TpmErrorImpl) { e.errCode = code }
+	return func(e *TpmErrorImpl) { e.ErrCode = code }
 }
 
 func WithCategory(category string) TpmErrorOption {
-	return func(e *TpmErrorImpl) { e.category = category }
+	return func(e *TpmErrorImpl) { e.Category = category }
 }
 
 // NewTpmError wraps err into a TpmError. Defaults: category "error",
 // status code http.StatusInternalServerError, error code "500", timestamp set to the
 // moment of creation. Override any of them with the With... options.
 func NewTpmError(err error, opts ...TpmErrorOption) TpmError {
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+
 	e := &TpmErrorImpl{
 		err:        err,
-		statusCode: http.StatusInternalServerError,
-		errCode:    strconv.Itoa(http.StatusInternalServerError),
-		category:   ErrorCategoryError,
-		ts:         time.Now().Format(time.RFC3339),
+		Message:    msg,
+		StatusCode: http.StatusInternalServerError,
+		ErrCode:    strconv.Itoa(http.StatusInternalServerError),
+		Category:   ErrorCategoryError,
+		Ts:         time.Now().Format(time.RFC3339),
 	}
 
 	for _, o := range opts {
