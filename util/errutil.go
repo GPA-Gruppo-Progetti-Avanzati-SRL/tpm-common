@@ -2,15 +2,131 @@ package util
 
 import (
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 import (
 	"errors"
-	"github.com/rs/zerolog/log"
 	"math/rand/v2"
+
+	"github.com/rs/zerolog/log"
 )
+
+const (
+	ErrorCategoryFatal  = "fatal"
+	ErrorCategorySystem = "system"
+	ErrorCategoryError  = "error"
+)
+
+type OnCategoryErrorPolicy struct {
+	Category string `yaml:"category,omitempty" mapstructure:"category,omitempty" json:"category,omitempty"`
+	Policy   string `yaml:"policy,omitempty" mapstructure:"policy,omitempty" json:"policy,omitempty"`
+}
+
+type TpmError interface {
+	StatusCode() int
+	ErrCode() string
+	Error() string
+	Category() string
+	Ts() string
+	Policy(ps []OnCategoryErrorPolicy, defPolicy string) (string, error)
+}
+
+type tpmErrorImpl struct {
+	err        error  // the wrapped, underlying error
+	statusCode int    // transport-level status (e.g. HTTP) associated with the error
+	errCode    string // application-defined error code
+	category   string // one of ErrorCategoryFatal / ErrorCategorySystem / ErrorCategoryError
+	ts         string // RFC3339 timestamp of when the error was created
+}
+
+// compile-time assertion that the implementation satisfies the interface.
+var _ TpmError = &tpmErrorImpl{}
+
+func (e *tpmErrorImpl) Error() string {
+	msg := ""
+	if e.err != nil {
+		msg = e.err.Error()
+	}
+	return fmt.Sprintf("[%s:%s] %s", e.category, e.errCode, msg)
+}
+
+func (e *tpmErrorImpl) StatusCode() int  { return e.statusCode }
+func (e *tpmErrorImpl) ErrCode() string  { return e.errCode }
+func (e *tpmErrorImpl) Category() string { return e.category }
+func (e *tpmErrorImpl) Ts() string       { return e.ts }
+
+// Code is a backward-compatibility alias for ErrCode, kept for former
+// ErrorWithCode call sites. Reachable via errors.As(err, &*tpmErrorImpl) or a
+// local interface { Code() string }.
+func (e *tpmErrorImpl) Code() string { return e.errCode }
+
+func (e *tpmErrorImpl) Policy(ps []OnCategoryErrorPolicy, defPolicy string) (string, error) {
+	const semLogContext = "tpm-error::policy"
+
+	for _, c := range ps {
+		if c.Category == e.category {
+			return c.Policy, nil
+		}
+	}
+
+	err := errors.New("category not found in error policy array")
+	log.Error().Err(err).Str("category", e.category).Msg(semLogContext)
+	if defPolicy != "" {
+		return defPolicy, nil
+	}
+
+	return defPolicy, err
+}
+
+// Unwrap exposes the wrapped error so errors.Is / errors.As walk through a TpmError.
+func (e *tpmErrorImpl) Unwrap() error { return e.err }
+
+type TpmErrorOption func(*tpmErrorImpl)
+
+func WithStatusCode(sc int) TpmErrorOption {
+	return func(e *tpmErrorImpl) { e.statusCode = sc }
+}
+
+func WithErrCode(code string) TpmErrorOption {
+	return func(e *tpmErrorImpl) { e.errCode = code }
+}
+
+func WithCategory(category string) TpmErrorOption {
+	return func(e *tpmErrorImpl) { e.category = category }
+}
+
+// NewTpmError wraps err into a TpmError. Defaults: category "error",
+// status code http.StatusInternalServerError, error code "500", timestamp set to the
+// moment of creation. Override any of them with the With... options.
+func NewTpmError(err error, opts ...TpmErrorOption) TpmError {
+	e := &tpmErrorImpl{
+		err:        err,
+		statusCode: http.StatusInternalServerError,
+		errCode:    strconv.Itoa(http.StatusInternalServerError),
+		category:   ErrorCategoryError,
+		ts:         time.Now().Format(time.RFC3339),
+	}
+
+	for _, o := range opts {
+		o(e)
+	}
+
+	return e
+}
+
+// NewError wraps err into a TpmError carrying the application error code c
+// (defaulting to "500"). It is a thin shortcut over
+// NewTpmError(err, WithErrCode(c)), kept for the former ErrorWithCode call sites.
+func NewError(c string, err error) TpmError {
+	if c == "" {
+		c = strconv.Itoa(http.StatusInternalServerError)
+	}
+	return NewTpmError(err, WithErrCode(c))
+}
 
 type ErrorRandomizer interface {
 	GenerateRandomError() error
@@ -70,28 +186,4 @@ func NewErrorRandomizer(p string) (ErrorRandomizerFunc, error) {
 
 		return nil
 	}, nil
-}
-
-type ErrorWithCode struct {
-	Rc  string
-	Err error
-}
-
-func NewError(c string, err error) *ErrorWithCode {
-	if c == "" {
-		c = "500"
-	}
-	return &ErrorWithCode{Rc: c, Err: err}
-}
-
-func (r *ErrorWithCode) Code() string {
-	return r.Rc
-}
-
-func (r *ErrorWithCode) Error() string {
-	return fmt.Sprintf("[%s] %s", r.Rc, r.Err.Error())
-}
-
-func (r *ErrorWithCode) Unwrap() error {
-	return r.Err
 }
