@@ -35,7 +35,7 @@ type TpmError interface {
 	Policy(ps []OnCategoryErrorPolicy, defPolicy string) (string, error)
 }
 
-type tpmErrorImpl struct {
+type TpmErrorImpl struct {
 	err        error  // the wrapped, underlying error
 	statusCode int    // transport-level status (e.g. HTTP) associated with the error
 	errCode    string // application-defined error code
@@ -44,9 +44,9 @@ type tpmErrorImpl struct {
 }
 
 // compile-time assertion that the implementation satisfies the interface.
-var _ TpmError = &tpmErrorImpl{}
+var _ TpmError = &TpmErrorImpl{}
 
-func (e *tpmErrorImpl) Error() string {
+func (e *TpmErrorImpl) Error() string {
 	msg := ""
 	if e.err != nil {
 		msg = e.err.Error()
@@ -54,27 +54,31 @@ func (e *tpmErrorImpl) Error() string {
 	return fmt.Sprintf("[%s:%s] %s", e.category, e.errCode, msg)
 }
 
-func (e *tpmErrorImpl) StatusCode() int  { return e.statusCode }
-func (e *tpmErrorImpl) ErrCode() string  { return e.errCode }
-func (e *tpmErrorImpl) Category() string { return e.category }
-func (e *tpmErrorImpl) Ts() string       { return e.ts }
+func (e *TpmErrorImpl) StatusCode() int  { return e.statusCode }
+func (e *TpmErrorImpl) ErrCode() string  { return e.errCode }
+func (e *TpmErrorImpl) Category() string { return e.category }
+func (e *TpmErrorImpl) Ts() string       { return e.ts }
 
 // Code is a backward-compatibility alias for ErrCode, kept for former
 // ErrorWithCode call sites. Reachable via errors.As(err, &*tpmErrorImpl) or a
 // local interface { Code() string }.
-func (e *tpmErrorImpl) Code() string { return e.errCode }
+func (e *TpmErrorImpl) Code() string { return e.errCode }
 
-func (e *tpmErrorImpl) Policy(ps []OnCategoryErrorPolicy, defPolicy string) (string, error) {
+func (e *TpmErrorImpl) Policy(ps []OnCategoryErrorPolicy, defPolicy string) (string, error) {
+	return ErrorPolicyByCategory(e.category, ps, defPolicy)
+}
+
+func ErrorPolicyByCategory(category string, ps []OnCategoryErrorPolicy, defPolicy string) (string, error) {
 	const semLogContext = "tpm-error::policy"
 
 	for _, c := range ps {
-		if c.Category == e.category {
+		if c.Category == category {
 			return c.Policy, nil
 		}
 	}
 
 	err := errors.New("category not found in error policy array")
-	log.Error().Err(err).Str("category", e.category).Msg(semLogContext)
+	log.Error().Err(err).Str("category", category).Msg(semLogContext)
 	if defPolicy != "" {
 		return defPolicy, nil
 	}
@@ -83,27 +87,27 @@ func (e *tpmErrorImpl) Policy(ps []OnCategoryErrorPolicy, defPolicy string) (str
 }
 
 // Unwrap exposes the wrapped error so errors.Is / errors.As walk through a TpmError.
-func (e *tpmErrorImpl) Unwrap() error { return e.err }
+func (e *TpmErrorImpl) Unwrap() error { return e.err }
 
-type TpmErrorOption func(*tpmErrorImpl)
+type TpmErrorOption func(*TpmErrorImpl)
 
 func WithStatusCode(sc int) TpmErrorOption {
-	return func(e *tpmErrorImpl) { e.statusCode = sc }
+	return func(e *TpmErrorImpl) { e.statusCode = sc }
 }
 
 func WithErrCode(code string) TpmErrorOption {
-	return func(e *tpmErrorImpl) { e.errCode = code }
+	return func(e *TpmErrorImpl) { e.errCode = code }
 }
 
 func WithCategory(category string) TpmErrorOption {
-	return func(e *tpmErrorImpl) { e.category = category }
+	return func(e *TpmErrorImpl) { e.category = category }
 }
 
 // NewTpmError wraps err into a TpmError. Defaults: category "error",
 // status code http.StatusInternalServerError, error code "500", timestamp set to the
 // moment of creation. Override any of them with the With... options.
 func NewTpmError(err error, opts ...TpmErrorOption) TpmError {
-	e := &tpmErrorImpl{
+	e := &TpmErrorImpl{
 		err:        err,
 		statusCode: http.StatusInternalServerError,
 		errCode:    strconv.Itoa(http.StatusInternalServerError),
